@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RAG System Streaming Example</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        .input-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: #555;
+        }
+        input[type="text"], textarea {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #ddd;
+            border-radius: 5px;
+            font-size: 16px;
+            box-sizing: border-box;
+        }
+        textarea {
+            height: 100px;
+            resize: vertical;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            margin-right: 10px;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        .response-container {
+            margin-top: 30px;
+            padding: 20px;
+            background-color: #f8f9fa;
+            border-radius: 5px;
+            border-left: 4px solid #007bff;
+        }
+        .response-text {
+            white-space: pre-wrap;
+            line-height: 1.6;
+            color: #333;
+        }
+        .sources {
+            margin-top: 15px;
+            padding: 10px;
+            background-color: #e9ecef;
+            border-radius: 3px;
+        }
+        .sources h4 {
+            margin: 0 0 10px 0;
+            color: #495057;
+        }
+        .source-item {
+            background-color: white;
+            padding: 5px 10px;
+            margin: 5px 0;
+            border-radius: 3px;
+            font-size: 14px;
+        }
+        .error {
+            color: #dc3545;
+            background-color: #f8d7da;
+            border-color: #f5c6cb;
+            padding: 10px;
+            border-radius: 5px;
+            margin-top: 10px;
+        }
+        .loading {
+            color: #007bff;
+            font-style: italic;
+        }
+        .cursor {
+            animation: blink 1s infinite;
+        }
+        @keyframes blink {
+            0%, 50% { opacity: 1; }
+            51%, 100% { opacity: 0; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🤖 RAG System Streaming Demo</h1>
+        
+        <div class="input-group">
+            <label for="question">Ask a question about your documents:</label>
+            <textarea id="question" placeholder="e.g., What are the main features of the product?">What are the main features of the product?</textarea>
+        </div>
+        
+        <div class="input-group">
+            <label for="maxResults">Max Results:</label>
+            <input type="text" id="maxResults" value="5" placeholder="5">
+        </div>
+        
+        <button onclick="queryStream()" id="queryBtn">Ask Question (Streaming)</button>
+        <button onclick="queryRegular()" id="regularBtn">Ask Question (Regular)</button>
+        <button onclick="clearResponse()" id="clearBtn">Clear</button>
+        
+        <div id="responseContainer" class="response-container" style="display: none;">
+            <div id="responseText" class="response-text"></div>
+            <div id="sources" class="sources" style="display: none;">
+                <h4>📚 Sources:</h4>
+                <div id="sourcesList"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:9999';
+        let isStreaming = false;
+
+        function showResponse() {
+            document.getElementById('responseContainer').style.display = 'block';
+        }
+
+        function clearResponse() {
+            document.getElementById('responseContainer').style.display = 'none';
+            document.getElementById('responseText').innerHTML = '';
+            document.getElementById('sources').style.display = 'none';
+            document.getElementById('sourcesList').innerHTML = '';
+        }
+
+        function setLoading(loading) {
+            const queryBtn = document.getElementById('queryBtn');
+            const regularBtn = document.getElementById('regularBtn');
+            queryBtn.disabled = loading;
+            regularBtn.disabled = loading;
+            
+            if (loading) {
+                queryBtn.textContent = 'Streaming...';
+                regularBtn.textContent = 'Processing...';
+            } else {
+                queryBtn.textContent = 'Ask Question (Streaming)';
+                regularBtn.textContent = 'Ask Question (Regular)';
+            }
+        }
+
+        function showError(message) {
+            showResponse();
+            document.getElementById('responseText').innerHTML = `<div class="error">Error: ${message}</div>`;
+        }
+
+        function displaySources(sources) {
+            if (sources && sources.length > 0) {
+                const sourcesDiv = document.getElementById('sources');
+                const sourcesList = document.getElementById('sourcesList');
+                
+                sourcesList.innerHTML = sources.map(source => 
+                    `<div class="source-item">${source}</div>`
+                ).join('');
+                
+                sourcesDiv.style.display = 'block';
+            }
+        }
+
+        async function queryStream() {
+            const question = document.getElementById('question').value.trim();
+            const maxResults = parseInt(document.getElementById('maxResults').value) || 5;
+            
+            if (!question) {
+                alert('Please enter a question');
+                return;
+            }
+
+            clearResponse();
+            showResponse();
+            setLoading(true);
+            isStreaming = true;
+
+            const responseText = document.getElementById('responseText');
+            responseText.innerHTML = '<div class="loading">🔍 Searching documents and generating response...</div>';
+
+            try {
+                const response = await fetch(`${API_BASE}/query-stream`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        question: question,
+                        n_results: maxResults,
+                        include_context: true
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+                let responseContent = '';
+                let metadataReceived = false;
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    
+                    if (done) break;
+                    
+                    buffer += decoder.decode(value, { stream: true });
+                    const lines = buffer.split('\n');
+                    buffer = lines.pop(); // Keep incomplete line in buffer
+                    
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            try {
+                                const data = JSON.parse(line.slice(6));
+                                
+                                if (data.type === 'metadata') {
+                                    if (!metadataReceived) {
+                                        responseContent = '';
+                                        responseText.innerHTML = '';
+                                        displaySources(data.sources);
+                                        metadataReceived = true;
+                                    }
+                                } else if (data.type === 'content') {
+                                    responseContent += data.content;
+                                    responseText.innerHTML = responseContent + '<span class="cursor">|</span>';
+                                } else if (data.type === 'done') {
+                                    responseText.innerHTML = responseContent;
+                                    isStreaming = false;
+                                } else if (data.type === 'error' || !data.success) {
+                                    throw new Error(data.error || 'Unknown error occurred');
+                                }
+                            } catch (parseError) {
+                                console.error('Error parsing SSE data:', parseError);
+                            }
+                        }
+                    }
+                }
+            } catch (error) {
+                console.error('Streaming error:', error);
+                showError(error.message);
+            } finally {
+                setLoading(false);
+                isStreaming = false;
+            }
+        }
+
+        async function queryRegular() {
+            const question = document.getElementById('question').value.trim();
+            const maxResults = parseInt(document.getElementById('maxResults').value) || 5;
+            
+            if (!question) {
+                alert('Please enter a question');
+                return;
+            }
+
+            clearResponse();
+            showResponse();
+            setLoading(true);
+
+            const responseText = document.getElementById('responseText');
+            responseText.innerHTML = '<div class="loading">🔍 Processing your question...</div>';
+
+            try {
+                const response = await fetch(`${API_BASE}/query`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        question: question,
+                        n_results: maxResults,
+                        include_context: true
+                    })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.detail || `HTTP error! status: ${response.status}`);
+                }
+
+                if (data.success) {
+                    responseText.innerHTML = data.answer;
+                    displaySources(data.sources);
+                } else {
+                    throw new Error(data.error || 'Query failed');
+                }
+            } catch (error) {
+                console.error('Query error:', error);
+                showError(error.message);
+            } finally {
+                setLoading(false);
+            }
+        }
+
+        // Handle Enter key in textarea
+        document.getElementById('question').addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && e.ctrlKey) {
+                queryStream();
+            }
+        });
+    </script>
+</body>
+</html>
